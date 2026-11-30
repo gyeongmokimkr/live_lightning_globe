@@ -1,0 +1,1510 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>글로벌 실시간 번개 지구본 — Live Lightning Globe</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #0a1428 0%, #030712 70%, #01030a 100%);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+      color: #e2e8f0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    #globe-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #globe-container:active {
+      cursor: grabbing;
+    }
+    .glass-panel {
+      background: rgba(8, 15, 32, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(56, 189, 248, 0.18);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .glass-pill {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      transition: all 0.18s ease;
+    }
+    .glass-pill:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(15, 32, 60, 0.9);
+      color: #f8fafc;
+    }
+    .glass-pill.active {
+      background: rgba(14, 165, 233, 0.24);
+      border-color: rgba(56, 189, 248, 0.75);
+      color: #e0f2fe;
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.25);
+    }
+    .feed-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .feed-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .feed-scroll::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.3);
+      border-radius: 9999px;
+    }
+    .strike-item {
+      animation: slideIn 0.28s ease-out;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(10px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.5; }
+    }
+    .live-dot {
+      animation: pulseDot 1.6s ease-in-out infinite;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(51, 65, 85, 0.7);
+      height: 4px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+      cursor: pointer;
+    }
+    #hover-tooltip {
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D WebGL Globe Stage -->
+  <div id="globe-container" aria-label="3D 디지털 번개 지구본"></div>
+
+  <!-- Hover / Strike Toast -->
+  <div id="strike-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div class="glass-panel rounded-full px-4 py-1.5 flex items-center gap-2 text-xs text-sky-100 border-sky-400/40">
+      <span class="w-2 h-2 rounded-full bg-sky-300 shadow-[0_0_8px_#7dd3fc]"></span>
+      <span id="strike-toast-text">번개 감지됨</span>
+    </div>
+  </div>
+
+  <!-- Top-Left HUD: Title, Status & Live Stats -->
+  <header class="fixed top-3 left-3 z-20 flex flex-col gap-2 max-w-[calc(100vw-24px)] sm:max-w-sm pointer-events-none">
+    <div class="glass-panel rounded-2xl px-3.5 py-2.5 pointer-events-auto">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 shadow-[0_0_15px_rgba(56,189,248,0.25)]">
+            <i data-lucide="zap" class="w-4 h-4 text-sky-300"></i>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight text-white truncate">실시간 번개 지구본</h1>
+            <div class="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <span id="status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot shrink-0"></span>
+              <span id="status-label" class="truncate">실시간 기상 데이터 연결 중...</span>
+            </div>
+          </div>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="utc-clock" class="font-mono-num text-[11px] text-sky-300 font-medium">--:--:-- UTC</div>
+          <div id="kst-clock" class="font-mono-num text-[10px] text-slate-400">--:-- KST</div>
+        </div>
+      </div>
+
+      <!-- Compact Metrics Row -->
+      <div class="grid grid-cols-3 gap-2 mt-2.5 pt-2.5 border-t border-slate-700/60">
+        <div class="bg-slate-900/50 rounded-xl px-2.5 py-1.5 border border-slate-700/40">
+          <div class="text-[10px] text-slate-400">분당 낙뢰</div>
+          <div class="font-mono-num text-sm font-semibold text-sky-300" id="stat-rate">0</div>
+        </div>
+        <div class="bg-slate-900/50 rounded-xl px-2.5 py-1.5 border border-slate-700/40">
+          <div class="text-[10px] text-slate-400">활성 뇌우권</div>
+          <div class="font-mono-num text-sm font-semibold text-violet-300" id="stat-cells">0</div>
+        </div>
+        <div class="bg-slate-900/50 rounded-xl px-2.5 py-1.5 border border-slate-700/40">
+          <div class="text-[10px] text-slate-400">누적 감지</div>
+          <div class="font-mono-num text-sm font-semibold text-amber-300" id="stat-total">0</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Top-Right Toolbar -->
+  <div class="fixed top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[calc(100vw-24px)] sm:max-w-md">
+    <!-- Data Mode Switch -->
+    <div class="glass-panel rounded-xl p-1 flex items-center gap-1">
+      <button id="btn-mode-live" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium transition bg-sky-500/25 text-sky-200 border border-sky-400/50">
+        실시간 기상
+      </button>
+      <button id="btn-mode-sim" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium transition text-slate-400 hover:text-slate-200 border border-transparent">
+        글로벌 데모
+      </button>
+    </div>
+
+    <!-- Action Icon Buttons -->
+    <div class="glass-panel rounded-xl p-1 flex items-center gap-1">
+      <button id="btn-play" type="button" title="재생 / 일시정지" class="p-1.5 rounded-lg text-sky-300 hover:bg-slate-800/80 transition">
+        <i data-lucide="pause" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-rotate" type="button" title="자동 회전 토글" class="p-1.5 rounded-lg text-sky-300 bg-sky-500/20 hover:bg-slate-800/80 transition">
+        <i data-lucide="orbit" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-trails" type="button" title="잔광 히트맵 토글" class="p-1.5 rounded-lg text-violet-300 bg-violet-500/20 hover:bg-slate-800/80 transition">
+        <i data-lucide="sparkles" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-sound" type="button" title="천둥/방전 사운드 토글" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-800/80 transition">
+        <i data-lucide="volume-x" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-refresh" type="button" title="기상 데이터 새로고침" class="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800/80 transition">
+        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-toggle-feed" type="button" title="실시간 피드 열기/닫기" class="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800/80 transition">
+        <i data-lucide="panel-right" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Right Panel: Live Strike Feed & Active Storm Cells -->
+  <aside id="feed-panel" class="fixed top-16 right-3 bottom-24 z-20 w-72 max-w-[calc(100vw-24px)] glass-panel rounded-2xl flex flex-col overflow-hidden transition-all duration-200 hidden md:flex">
+    <div class="px-3.5 py-2.5 border-b border-slate-700/60 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <i data-lucide="activity" class="w-3.5 h-3.5 text-sky-400"></i>
+        <span class="text-xs font-semibold text-slate-100">실시간 낙뢰 감지 피드</span>
+      </div>
+      <span id="feed-mode-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">LIVE</span>
+    </div>
+
+    <!-- Tabs: Strikes / Hotspots -->
+    <div class="grid grid-cols-2 gap-1 p-1.5 border-b border-slate-800/80 bg-slate-950/30">
+      <button id="tab-strikes" type="button" class="text-[11px] font-medium py-1 rounded-lg bg-slate-800/90 text-sky-200 border border-sky-500/30">
+        최근 번개
+      </button>
+      <button id="tab-stations" type="button" class="text-[11px] font-medium py-1 rounded-lg text-slate-400 hover:text-slate-200 border border-transparent">
+        전세계 기상 거점
+      </button>
+    </div>
+
+    <!-- Recent Strikes List -->
+    <div id="strike-list" class="flex-1 overflow-y-auto feed-scroll p-2 space-y-1.5">
+      <div class="text-center text-xs text-slate-500 py-8">번개 신호를 수신하는 중...</div>
+    </div>
+
+    <!-- Weather Stations List -->
+    <div id="station-list" class="flex-1 overflow-y-auto feed-scroll p-2 space-y-1.5 hidden"></div>
+
+    <!-- Legend Footer -->
+    <div class="px-3 py-2 border-t border-slate-800/80 bg-slate-950/40 flex items-center justify-between text-[10px] text-slate-400">
+      <div class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-white shadow-[0_0_6px_#38bdf8]"></span>
+        <span>방전</span>
+        <span class="w-2 h-2 rounded-full bg-sky-400 ml-1"></span>
+        <span>충격파</span>
+        <span class="w-2 h-2 rounded-full bg-violet-400 ml-1"></span>
+        <span>잔광</span>
+      </div>
+      <span>항목 클릭 시 이동</span>
+    </div>
+  </aside>
+
+  <!-- Bottom Controls Bar: Quick Region Focus + Intensity + Zoom -->
+  <footer class="fixed bottom-3 left-3 right-3 z-20 flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2 pointer-events-none">
+    <!-- Quick Focus Regions -->
+    <div class="glass-panel rounded-2xl px-3 py-2 pointer-events-auto flex flex-col gap-1.5 max-w-full sm:max-w-2xl">
+      <div class="flex items-center justify-between gap-3 text-[10px] text-slate-400">
+        <span class="flex items-center gap-1">
+          <i data-lucide="crosshair" class="w-3 h-3 text-sky-400"></i>
+          주요 낙뢰 지역 바로가기
+        </span>
+        <span class="hidden sm:inline text-slate-500">지구본 클릭 → 수동 번개 테스트 · 드래그 회전</span>
+      </div>
+      <div id="region-pills" class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+    <!-- Intensity & Zoom Controls -->
+    <div class="glass-panel rounded-2xl px-3 py-2 pointer-events-auto flex items-center justify-between sm:justify-end gap-3 shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="text-[11px] text-slate-300 whitespace-nowrap">번개 빈도</span>
+        <input id="intensity-slider" type="range" min="0.5" max="2.5" step="0.1" value="1.2" class="w-20 sm:w-24" aria-label="번개 빈도 조절" />
+        <span id="intensity-val" class="font-mono-num text-[11px] text-sky-300 w-8 text-right">1.2x</span>
+      </div>
+      <div class="h-4 w-px bg-slate-700/70"></div>
+      <div class="flex items-center gap-1">
+        <button id="btn-zoom-in" type="button" title="확대" class="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800/80 hover:text-white transition">
+          <i data-lucide="zoom-in" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-zoom-out" type="button" title="축소" class="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800/80 hover:text-white transition">
+          <i data-lucide="zoom-out" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-reset-view" type="button" title="시점 초기화" class="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800/80 hover:text-white transition">
+          <i data-lucide="globe" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. Grounded Global Monitoring Stations & NASA Lightning Hotspots
+      // ============================================================
+      const STATIONS = [
+        { id: 'maracaibo', name: '마라카이보 호수', country: '베네수엘라', lat: 9.72, lng: -71.53, baseWeight: 1.0, nasaRate: 232.52, quick: true },
+        { id: 'kabare', name: '카바레 · 콩고 분지', country: '콩고민주공화국', lat: -2.4968, lng: 28.7908, baseWeight: 0.92, nasaRate: 205.31, quick: true },
+        { id: 'manaus', name: '마나우스 · 아마존', country: '브라질', lat: -3.1019, lng: -60.0250, baseWeight: 0.72, nasaRate: null, quick: true },
+        { id: 'jakarta', name: '자카르타', country: '인도네시아', lat: -6.2115, lng: 106.8452, baseWeight: 0.78, nasaRate: null, quick: true },
+        { id: 'kl', name: '쿠알라룸푸르', country: '말레이시아', lat: 3.1412, lng: 101.6865, baseWeight: 0.74, nasaRate: null, quick: false },
+        { id: 'darwin', name: '다윈', country: '호주', lat: -12.4611, lng: 130.8419, baseWeight: 0.68, nasaRate: null, quick: true },
+        { id: 'miami', name: '마이애미', country: '미국', lat: 25.7743, lng: -80.1937, baseWeight: 0.56, nasaRate: null, quick: false },
+        { id: 'lagos', name: '라고스', country: '나이지리아', lat: 6.4541, lng: 3.3947, baseWeight: 0.64, nasaRate: null, quick: false },
+        { id: 'johannesburg', name: '요하네스버그', country: '남아프리카공화국', lat: -26.2041, lng: 28.0473, baseWeight: 0.62, nasaRate: null, quick: false },
+        { id: 'manila', name: '마닐라', country: '필리핀', lat: 14.5995, lng: 120.9842, baseWeight: 0.60, nasaRate: null, quick: false },
+        { id: 'buenos_aires', name: '부에노스아이레스', country: '아르헨티나', lat: -34.6025, lng: -58.3975, baseWeight: 0.58, nasaRate: null, quick: false },
+        { id: 'seoul', name: '서울', country: '대한민국', lat: 37.5665, lng: 126.9780, baseWeight: 0.28, nasaRate: null, quick: true }
+      ];
+
+      // Initialize live weather metadata per station
+      STATIONS.forEach(s => {
+        s.weatherCode = null;
+        s.cape = null;
+        s.cloudCover = null;
+        s.precip = null;
+        s.liveWeight = s.baseWeight;
+        s.isThunderstorm = false;
+        s.statusText = '대기 중';
+      });
+
+      // ============================================================
+      // 2. App State
+      // ============================================================
+      const state = {
+        mode: 'live',          // 'live' | 'sim'
+        liveConnected: false,
+        liveLastUpdated: null,
+        isPlaying: true,
+        autoRotate: true,
+        showTrails: true,
+        soundEnabled: false,
+        intensity: 1.2,
+        activeTab: 'strikes',  // 'strikes' | 'stations'
+        activeRegionId: 'global',
+        totalStrikes: 0,
+        recentTimestamps: [],
+        strikeFeed: [],
+        feedOpenMobile: false
+      };
+
+      // ============================================================
+      // 3. Web Audio API Synthesized Thunder & Electric Crackle
+      // ============================================================
+      let audioCtx = null;
+      let lastSoundTime = 0;
+
+      function ensureAudioContext() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      }
+
+      function playLightningSound(strength = 1.0) {
+        if (!state.soundEnabled || !audioCtx) return;
+        const now = audioCtx.currentTime;
+        if (now - lastSoundTime < 0.22) return;
+        lastSoundTime = now;
+
+        try {
+          // Short electric crackle burst
+          const crackleLen = Math.floor(audioCtx.sampleRate * 0.08);
+          const crackleBuf = audioCtx.createBuffer(1, crackleLen, audioCtx.sampleRate);
+          const data = crackleBuf.getChannelData(0);
+          for (let i = 0; i < crackleLen; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (crackleLen * 0.22));
+          }
+          const crackleSrc = audioCtx.createBufferSource();
+          crackleSrc.buffer = crackleBuf;
+
+          const bp = audioCtx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1800 + Math.random() * 1400;
+          bp.Q.value = 1.2;
+
+          const crackleGain = audioCtx.createGain();
+          crackleGain.gain.setValueAtTime(0.08 * Math.min(1.4, strength), now);
+          crackleGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+          crackleSrc.connect(bp);
+          bp.connect(crackleGain);
+          crackleGain.connect(audioCtx.destination);
+          crackleSrc.start(now);
+
+          // Low rumble
+          const osc = audioCtx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(62 + Math.random() * 22, now);
+          osc.frequency.exponentialRampToValueAtTime(28, now + 0.55);
+
+          const rumbleGain = audioCtx.createGain();
+          rumbleGain.gain.setValueAtTime(0.001, now);
+          rumbleGain.gain.linearRampToValueAtTime(0.055 * Math.min(1.3, strength), now + 0.06);
+          rumbleGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.58);
+
+          osc.connect(rumbleGain);
+          rumbleGain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.6);
+        } catch (_) {}
+      }
+
+      // ============================================================
+      // 4. Coordinate & Math Helpers (Exact Three.js SphereGeometry Match)
+      // ============================================================
+      function latLngToVec3(lat, lng, radius = 1.0) {
+        const phi = (90 - lat) * (Math.PI / 180);
+        const theta = (lng + 180) * (Math.PI / 180);
+        return new THREE.Vector3(
+          -radius * Math.sin(phi) * Math.cos(theta),
+          radius * Math.cos(phi),
+          radius * Math.sin(phi) * Math.sin(theta)
+        );
+      }
+
+      function vec3ToLatLng(vec) {
+        const v = vec.clone().normalize();
+        const lat = 90 - Math.acos(Math.max(-1, Math.min(1, v.y))) * (180 / Math.PI);
+        let theta = Math.atan2(v.z, -v.x);
+        if (theta < 0) theta += Math.PI * 2;
+        const lng = theta * (180 / Math.PI) - 180;
+        return { lat, lng };
+      }
+
+      function formatCoords(lat, lng) {
+        const latDir = lat >= 0 ? 'N' : 'S';
+        const lngDir = lng >= 0 ? 'E' : 'W';
+        return `${Math.abs(lat).toFixed(2)}°${latDir}, ${Math.abs(lng).toFixed(2)}°${lngDir}`;
+      }
+
+      function findNearestStation(lat, lng) {
+        let best = STATIONS[0];
+        let bestD = Infinity;
+        for (const s of STATIONS) {
+          const dLat = s.lat - lat;
+          let dLng = s.lng - lng;
+          if (dLng > 180) dLng -= 360;
+          if (dLng < -180) dLng += 360;
+          const d = dLat * dLat + dLng * dLng;
+          if (d < bestD) {
+            bestD = d;
+            best = s;
+          }
+        }
+        return { station: best, distDeg: Math.sqrt(bestD) };
+      }
+
+      // ============================================================
+      // 5. Three.js 3D Digital Globe Setup
+      // ============================================================
+      const container = document.getElementById('globe-container');
+      const scene = new THREE.Scene();
+
+      const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+      let camDist = 3.15;
+      let targetCamDist = 3.15;
+      let camLat = 12;
+      let camLng = 95;
+      let targetCamLat = 12;
+      let targetCamLng = 95;
+      let isFocusing = false;
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      container.appendChild(renderer.domElement);
+
+      // Lighting (Solar Terminator based on real UTC time)
+      const ambientLight = new THREE.AmbientLight(0x3b6ea5, 0.72);
+      scene.add(ambientLight);
+
+      const sunLight = new THREE.DirectionalLight(0xcce7ff, 1.35);
+      scene.add(sunLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+      rimLight.position.set(-4, 2, -4);
+      scene.add(rimLight);
+
+      function updateSolarPosition() {
+        const now = new Date();
+        const utcHours = now.getUTCHours() + now.getUTCMinutes() / 60;
+        const subsolarLng = (12 - utcHours) * 15; // degrees
+        const dayOfYear = Math.floor((now - new Date(Date.UTC(now.getUTCFullYear(), 0, 0))) / 86400000);
+        const subsolarLat = -23.44 * Math.cos((2 * Math.PI / 365) * (dayOfYear + 10));
+        const sunPos = latLngToVec3(subsolarLat, subsolarLng, 6.0);
+        sunLight.position.copy(sunPos);
+      }
+      updateSolarPosition();
+
+      // Starfield Background
+      (function createStarfield() {
+        const starCount = 1400;
+        const positions = new Float32Array(starCount * 3);
+        const colors = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount; i++) {
+          const r = 14 + Math.random() * 24;
+          const u = Math.random();
+          const v = Math.random();
+          const theta = 2 * Math.PI * u;
+          const phi = Math.acos(2 * v - 1);
+          positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+          positions[i * 3 + 1] = r * Math.cos(phi);
+          positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+          const tint = 0.7 + Math.random() * 0.3;
+          colors[i * 3] = tint * 0.85;
+          colors[i * 3 + 1] = tint * 0.92;
+          colors[i * 3 + 2] = tint;
+        }
+        const starGeo = new THREE.BufferGeometry();
+        starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const starMat = new THREE.PointsMaterial({
+          size: 0.075,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.8
+        });
+        scene.add(new THREE.Points(starGeo, starMat));
+      })();
+
+      // Earth Group (contains sphere, grid, lightning effects, trails, station markers)
+      const earthGroup = new THREE.Group();
+      scene.add(earthGroup);
+
+      // Dynamic Offscreen Canvas Texture for Earth Surface
+      const texCanvas = document.createElement('canvas');
+      texCanvas.width = 2048;
+      texCanvas.height = 1024;
+      const texCtx = texCanvas.getContext('2d');
+      const earthTexture = new THREE.CanvasTexture(texCanvas);
+      earthTexture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+      function renderBaseEarthTexture(landGeoJSON, countriesGeoJSON) {
+        const W = texCanvas.width;
+        const H = texCanvas.height;
+
+        // Deep digital ocean gradient
+        const grad = texCtx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, '#071529');
+        grad.addColorStop(0.5, '#091b33');
+        grad.addColorStop(1, '#061224');
+        texCtx.fillStyle = grad;
+        texCtx.fillRect(0, 0, W, H);
+
+        // Subtle lat/lng digital graticule
+        texCtx.strokeStyle = 'rgba(56, 189, 248, 0.09)';
+        texCtx.lineWidth = 1;
+        for (let lng = -180; lng <= 180; lng += 15) {
+          const x = ((lng + 180) / 360) * W;
+          texCtx.beginPath();
+          texCtx.moveTo(x, 0);
+          texCtx.lineTo(x, H);
+          texCtx.stroke();
+        }
+        for (let lat = -75; lat <= 75; lat += 15) {
+          const y = ((90 - lat) / 180) * H;
+          texCtx.beginPath();
+          texCtx.moveTo(0, y);
+          texCtx.lineTo(W, y);
+          texCtx.stroke();
+        }
+
+        // Highlight equator & tropics subtly
+        texCtx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+        texCtx.setLineDash([6, 6]);
+        texCtx.beginPath();
+        texCtx.moveTo(0, H / 2);
+        texCtx.lineTo(W, H / 2);
+        texCtx.stroke();
+        texCtx.setLineDash([]);
+
+        if (landGeoJSON && typeof d3 !== 'undefined') {
+          const projection = d3.geoEquirectangular().fitSize([W, H], { type: 'Sphere' });
+          const path = d3.geoPath(projection, texCtx);
+
+          // Landmass fill
+          texCtx.beginPath();
+          path(landGeoJSON);
+          texCtx.fillStyle = '#122645';
+          texCtx.fill();
+
+          // Subtle inner glow on coastlines
+          texCtx.save();
+          texCtx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+          texCtx.shadowBlur = 8;
+          texCtx.strokeStyle = 'rgba(56, 189, 248, 0.68)';
+          texCtx.lineWidth = 1.6;
+          texCtx.stroke();
+          texCtx.restore();
+
+          // Country borders
+          if (countriesGeoJSON) {
+            texCtx.beginPath();
+            path(countriesGeoJSON);
+            texCtx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+            texCtx.lineWidth = 0.8;
+            texCtx.stroke();
+          }
+        } else {
+          // Clean digital dot-matrix fallback while loading or offline
+          texCtx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+          for (let x = 16; x < W; x += 32) {
+            for (let y = 16; y < H; y += 32) {
+              texCtx.fillRect(x - 1, y - 1, 2, 2);
+            }
+          }
+        }
+
+        earthTexture.needsUpdate = true;
+      }
+
+      // Draw initial digital grid immediately
+      renderBaseEarthTexture(null, null);
+
+      // Load Natural Earth 110m vector landmasses via jsDelivr TopoJSON
+      fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json')
+        .then(res => {
+          if (!res.ok) throw new Error('Atlas fetch failed');
+          return res.json();
+        })
+        .then(world => {
+          if (typeof topojson !== 'undefined') {
+            const land = topojson.feature(world, world.objects.land);
+            const countries = topojson.mesh(world, world.objects.countries, (a, b) => a !== b);
+            renderBaseEarthTexture(land, countries);
+          }
+        })
+        .catch(() => {
+          // Keep clean procedural grid fallback if offline
+        });
+
+      // Earth Sphere Mesh
+      const earthGeo = new THREE.SphereGeometry(1.0, 72, 72);
+      const earthMat = new THREE.MeshPhongMaterial({
+        map: earthTexture,
+        specular: new THREE.Color(0x1e3a5f),
+        shininess: 18,
+        emissive: new THREE.Color(0x040d1d),
+        emissiveIntensity: 0.6
+      });
+      const earthMesh = new THREE.Mesh(earthGeo, earthMat);
+      earthGroup.add(earthMesh);
+
+      // Subtle Outer Atmospheric Fresnel Glow
+      const atmosGeo = new THREE.SphereGeometry(1.09, 64, 64);
+      const atmosMat = new THREE.ShaderMaterial({
+        vertexShader: `
+          varying vec3 vNormal;
+          void main() {
+            vNormal = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vNormal;
+          void main() {
+            float intensity = pow(0.66 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 3.2);
+            gl_FragColor = vec4(0.22, 0.68, 0.98, 1.0) * intensity * 1.15;
+          }
+        `,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
+        transparent: true,
+        depthWrite: false
+      });
+      const atmosphere = new THREE.Mesh(atmosGeo, atmosMat);
+      earthGroup.add(atmosphere);
+
+      // Subtle Station Pin Markers on Globe Surface
+      const stationMarkersGroup = new THREE.Group();
+      earthGroup.add(stationMarkersGroup);
+
+      const stationDotGeo = new THREE.SphereGeometry(0.0085, 10, 10);
+      STATIONS.forEach(s => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.55
+        });
+        const dot = new THREE.Mesh(stationDotGeo, mat);
+        dot.position.copy(latLngToVec3(s.lat, s.lng, 1.004));
+        dot.userData.station = s;
+        s.markerMesh = dot;
+        stationMarkersGroup.add(dot);
+      });
+
+      // ============================================================
+      // 6. 3D Lightning Effects Engine (Bolts, Flashes, Shockwaves, Trails)
+      // ============================================================
+      const lightningGroup = new THREE.Group();
+      const trailsGroup = new THREE.Group();
+      earthGroup.add(lightningGroup);
+      earthGroup.add(trailsGroup);
+
+      // Procedural Radial Glow Texture for Flash & Trails
+      function createGlowTexture(innerColor, midColor, outerColor) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        g.addColorStop(0, innerColor);
+        g.addColorStop(0.25, midColor);
+        g.addColorStop(0.6, outerColor);
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+        return new THREE.CanvasTexture(c);
+      }
+
+      const flashTex = createGlowTexture('rgba(255,255,255,1)', 'rgba(186,230,253,0.85)', 'rgba(56,189,248,0.22)');
+      const trailTex = createGlowTexture('rgba(224,242,254,0.95)', 'rgba(139,92,246,0.55)', 'rgba(56,189,248,0.0)');
+
+      const activeEffects = [];
+      const activeTrails = [];
+      const MAX_TRAILS = 140;
+
+      function buildJaggedBoltPoints(normal, startAlt, endAlt, segments, jitterScale) {
+        // Construct orthonormal tangent basis around surface normal
+        const up = Math.abs(normal.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        const t1 = new THREE.Vector3().crossVectors(normal, up).normalize();
+        const t2 = new THREE.Vector3().crossVectors(normal, t1).normalize();
+
+        const pts = [];
+        for (let i = 0; i <= segments; i++) {
+          const f = i / segments;
+          const alt = startAlt + (endAlt - startAlt) * f;
+          const p = normal.clone().multiplyScalar(alt);
+          if (i > 0 && i < segments) {
+            const envelope = Math.sin(f * Math.PI);
+            const j1 = (Math.random() - 0.5) * 2 * jitterScale * envelope;
+            const j2 = (Math.random() - 0.5) * 2 * jitterScale * envelope;
+            p.addScaledVector(t1, j1).addScaledVector(t2, j2);
+          }
+          pts.push(p);
+        }
+        return { pts, t1, t2 };
+      }
+
+      function spawnLightningAt(lat, lng, meta = {}) {
+        const now = performance.now();
+        const surfacePos = latLngToVec3(lat, lng, 1.004);
+        const normal = surfacePos.clone().normalize();
+        const kA = meta.kA || Math.round(18 + Math.random() * 92);
+        const strength = Math.min(1.6, Math.max(0.7, kA / 60));
+
+        // 1) Main 3D Volumetric Jagged Bolt (Cloud top -> Surface)
+        const boltHeight = 1.22 + Math.random() * 0.08 * strength;
+        const { pts, t1, t2 } = buildJaggedBoltPoints(normal, boltHeight, 1.003, 10, 0.042 * strength);
+        const mainCurve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.05);
+
+        const coreGeo = new THREE.TubeGeometry(mainCurve, 18, 0.0045 * strength, 5, false);
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 1.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const coreLine = new THREE.Mesh(coreGeo, coreMat);
+        lightningGroup.add(coreLine);
+
+        const glowGeo = new THREE.TubeGeometry(mainCurve, 18, 0.013 * strength, 5, false);
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: kA > 75 ? 0xc084fc : 0x38bdf8,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const glowLine = new THREE.Mesh(glowGeo, glowMat);
+        lightningGroup.add(glowLine);
+
+        // Forked secondary branch from mid-segment
+        const forkIdx = 2 + Math.floor(Math.random() * 4);
+        const forkOrigin = pts[forkIdx].clone();
+        const forkDir1 = (Math.random() - 0.5) * 0.095;
+        const forkDir2 = (Math.random() - 0.5) * 0.095;
+        const forkPts = [forkOrigin];
+        for (let j = 1; j <= 4; j++) {
+          const frac = j / 4;
+          const fp = forkOrigin.clone()
+            .addScaledVector(normal, -0.085 * frac)
+            .addScaledVector(t1, forkDir1 * frac + (Math.random() - 0.5) * 0.02)
+            .addScaledVector(t2, forkDir2 * frac + (Math.random() - 0.5) * 0.02);
+          if (fp.length() < 1.004) fp.normalize().multiplyScalar(1.004);
+          forkPts.push(fp);
+        }
+        const forkCurve = new THREE.CatmullRomCurve3(forkPts, false, 'catmullrom', 0.05);
+        const forkGeo = new THREE.TubeGeometry(forkCurve, 8, 0.0028 * strength, 4, false);
+        const forkMat = new THREE.MeshBasicMaterial({
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const forkLine = new THREE.Mesh(forkGeo, forkMat);
+        lightningGroup.add(forkLine);
+
+        // 2) Surface Impact Flash Sprite
+        const flashMat = new THREE.SpriteMaterial({
+          map: flashTex,
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 1.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const flashSprite = new THREE.Sprite(flashMat);
+        flashSprite.position.copy(normal.clone().multiplyScalar(1.015));
+        const flashBaseScale = 0.22 + 0.09 * strength;
+        flashSprite.scale.set(flashBaseScale, flashBaseScale, 1);
+        lightningGroup.add(flashSprite);
+
+        // 3) Expanding Surface Shockwave Ring
+        const ringGeo = new THREE.RingGeometry(0.014, 0.024, 32);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: kA > 75 ? 0xc084fc : 0x38bdf8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.position.copy(normal.clone().multiplyScalar(1.006));
+        ringMesh.lookAt(normal.clone().multiplyScalar(2.0));
+        lightningGroup.add(ringMesh);
+
+        activeEffects.push({
+          createdAt: now,
+          boltDuration: 720 + Math.random() * 240,
+          ringDuration: 1350 + Math.random() * 280,
+          coreLine,
+          glowLine,
+          forkLine,
+          flashSprite,
+          flashBaseScale,
+          ringMesh,
+          strength
+        });
+
+        // 4) Persistent Strike Trail Dot
+        const trailMat = new THREE.SpriteMaterial({
+          map: trailTex,
+          color: kA > 75 ? 0xe879f9 : 0x38bdf8,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const trailSprite = new THREE.Sprite(trailMat);
+        trailSprite.position.copy(normal.clone().multiplyScalar(1.006));
+        trailSprite.scale.set(0.048, 0.048, 1);
+        trailsGroup.add(trailSprite);
+
+        activeTrails.push({
+          createdAt: now,
+          ttl: 45000,
+          sprite: trailSprite
+        });
+        if (activeTrails.length > MAX_TRAILS) {
+          const old = activeTrails.shift();
+          trailsGroup.remove(old.sprite);
+          old.sprite.material.dispose();
+        }
+
+        // Sound
+        playLightningSound(strength);
+
+        // Update Stats & Feed
+        state.totalStrikes += 1;
+        state.recentTimestamps.push(now);
+
+        const regionName = meta.regionName || (() => {
+          const near = findNearestStation(lat, lng);
+          return near.distDeg < 18 ? `${near.station.name} 인근` : '대양 · 원거리 뇌우권';
+        })();
+
+        const entry = {
+          id: state.totalStrikes,
+          timeStr: new Date().toLocaleTimeString('ko-KR', { hour12: false }),
+          region: regionName,
+          lat,
+          lng,
+          kA,
+          manual: Boolean(meta.manual),
+          sourceTag: meta.manual ? '수동' : (meta.isLiveThunderstorm ? '실시간 뇌우' : (state.mode === 'live' && state.liveConnected ? '대류 활성' : '시뮬레이션'))
+        };
+
+        state.strikeFeed.unshift(entry);
+        if (state.strikeFeed.length > 35) state.strikeFeed.pop();
+        renderStrikeFeed();
+        updateMetricsHUD();
+      }
+
+      // ============================================================
+      // 7. Live Open-Meteo Global Thunderstorm & CAPE Fetch
+      // ============================================================
+      function interpretWmoCode(code, cape) {
+        if (code === 95 || code === 96 || code === 99) {
+          return { text: '뇌우 발생 중', thunderstorm: true, boost: 2.6 };
+        }
+        if (code >= 80 && code <= 82) {
+          return { text: '강한 소나기', thunderstorm: false, boost: 1.4 };
+        }
+        if (code >= 61 && code <= 67) {
+          return { text: '강수 구역', thunderstorm: false, boost: 0.95 };
+        }
+        if (cape !== null && cape >= 1200) {
+          return { text: '강한 대류 불안정', thunderstorm: true, boost: 1.8 };
+        }
+        if (cape !== null && cape >= 500) {
+          return { text: '대류 에너지 높음', thunderstorm: false, boost: 1.15 };
+        }
+        return { text: '대기 안정', thunderstorm: false, boost: 0.3 };
+      }
+
+      async function fetchLiveWeather() {
+        const statusDot = document.getElementById('status-dot');
+        const statusLabel = document.getElementById('status-label');
+        const refreshIcon = document.querySelector('#btn-refresh svg');
+        if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+        const lats = STATIONS.map(s => s.lat.toFixed(4)).join(',');
+        const lngs = STATIONS.map(s => s.lng.toFixed(4)).join(',');
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=weather_code,cloud_cover,precipitation,is_day&hourly=cape&forecast_hours=1&timezone=GMT`;
+
+        try {
+          const resp = await fetch(url, { method: 'GET' });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          const list = Array.isArray(data) ? data : [data];
+
+          let activeCells = 0;
+          list.forEach((item, idx) => {
+            const st = STATIONS[idx];
+            if (!st || !item) return;
+            const cur = item.current || {};
+            const code = typeof cur.weather_code === 'number' ? cur.weather_code : null;
+            const capeArr = item.hourly && Array.isArray(item.hourly.cape) ? item.hourly.cape : [];
+            const cape = typeof capeArr[0] === 'number' ? Math.round(capeArr[0]) : 0;
+            st.weatherCode = code;
+            st.cape = cape;
+            st.cloudCover = typeof cur.cloud_cover === 'number' ? cur.cloud_cover : null;
+            st.precip = typeof cur.precipitation === 'number' ? cur.precipitation : 0;
+
+            const info = interpretWmoCode(code, cape);
+            st.statusText = info.text;
+            st.isThunderstorm = info.thunderstorm;
+            st.liveWeight = Math.max(0.08, st.baseWeight * info.boost + (cape / 2500));
+
+            if (st.isThunderstorm || cape >= 500 || (st.precip && st.precip > 0.5)) {
+              activeCells += 1;
+            }
+
+            if (st.markerMesh) {
+              st.markerMesh.material.color.setHex(st.isThunderstorm ? 0xf59e0b : (cape >= 500 ? 0xa78bfa : 0x38bdf8));
+              st.markerMesh.material.opacity = st.isThunderstorm ? 0.95 : 0.55;
+            }
+          });
+
+          state.liveConnected = true;
+          state.liveLastUpdated = new Date();
+          statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot shrink-0';
+          statusLabel.textContent = state.mode === 'live'
+            ? `Open-Meteo 실시간 연동 (활성 ${Math.max(1, activeCells)}곳)`
+            : '글로벌 폭풍 시뮬레이션 모드';
+          renderStationList();
+          updateMetricsHUD();
+        } catch (_) {
+          state.liveConnected = false;
+          STATIONS.forEach(s => {
+            s.liveWeight = s.baseWeight;
+            s.statusText = s.nasaRate ? 'NASA 다발지 모델' : '기후 모델 기반';
+          });
+          statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400 live-dot shrink-0';
+          statusLabel.textContent = state.mode === 'live'
+            ? '오프라인 폴백 · NASA 다발지 모델'
+            : '글로벌 폭풍 시뮬레이션 모드';
+          renderStationList();
+          updateMetricsHUD();
+        } finally {
+          if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+        }
+      }
+
+      // Weighted Random Strike Generator
+      function triggerWeightedStrike() {
+        const useLive = state.mode === 'live' && state.liveConnected;
+        const weights = STATIONS.map(s => useLive ? s.liveWeight : s.baseWeight);
+        const totalW = weights.reduce((a, b) => a + b, 0);
+        let r = Math.random() * totalW;
+        let chosen = STATIONS[0];
+        for (let i = 0; i < STATIONS.length; i++) {
+          r -= weights[i];
+          if (r <= 0) {
+            chosen = STATIONS[i];
+            break;
+          }
+        }
+        // Natural convective storm cell spread around station center (±4.5 deg)
+        const spreadLat = (Math.random() + Math.random() - 1) * 4.8;
+        const spreadLng = (Math.random() + Math.random() - 1) * 5.6;
+        const lat = Math.max(-80, Math.min(80, chosen.lat + spreadLat));
+        let lng = chosen.lng + spreadLng;
+        if (lng > 180) lng -= 360;
+        if (lng < -180) lng += 360;
+
+        spawnLightningAt(lat, lng, {
+          regionName: `${chosen.name} (${chosen.country})`,
+          isLiveThunderstorm: useLive && chosen.isThunderstorm
+        });
+      }
+
+      // ============================================================
+      // 8. Camera Orbit, Drag, Zoom & Globe Click Raycasting
+      // ============================================================
+      let isDragging = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let pointerMoved = false;
+      let velLng = 0;
+      let velLat = 0;
+
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+
+      function showToast(text) {
+        const el = document.getElementById('strike-toast');
+        const txt = document.getElementById('strike-toast-text');
+        txt.textContent = text;
+        el.classList.remove('opacity-0');
+        el.classList.add('opacity-100');
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => {
+          el.classList.remove('opacity-100');
+          el.classList.add('opacity-0');
+        }, 2200);
+      }
+
+      function focusOnLatLng(lat, lng, dist = 2.15, regionId = null) {
+        targetCamLat = Math.max(-75, Math.min(75, lat));
+        // Shortest angular path for longitude
+        let delta = ((lng - camLng + 540) % 360) - 180;
+        targetCamLng = camLng + delta;
+        targetCamDist = dist;
+        isFocusing = true;
+        velLat = 0;
+        velLng = 0;
+        if (regionId !== null) {
+          state.activeRegionId = regionId;
+          updateRegionPillsActive();
+        }
+      }
+
+      container.addEventListener('pointerdown', (e) => {
+        ensureAudioContext();
+        isDragging = true;
+        pointerMoved = false;
+        isFocusing = false;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        velLat = 0;
+        velLng = 0;
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - dragStartX;
+        const dy = e.clientY - dragStartY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) pointerMoved = true;
+
+        const sensitivity = 0.22 * (camDist / 2.65);
+        camLng -= dx * sensitivity;
+        camLat = Math.max(-78, Math.min(78, camLat + dy * sensitivity));
+        velLng = -dx * sensitivity * 0.35;
+        velLat = dy * sensitivity * 0.35;
+
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+
+        // If it was a clean click (not a drag), raycast the globe and fire a lightning bolt!
+        if (!pointerMoved) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObject(earthMesh, false);
+          if (hits.length > 0) {
+            const { lat, lng } = vec3ToLatLng(hits[0].point);
+            const near = findNearestStation(lat, lng);
+            const label = near.distDeg < 15 ? `${near.station.name} 인근` : '지정 좌표';
+            spawnLightningAt(lat, lng, { regionName: label, manual: true, kA: 88 });
+            showToast(`⚡ ${label} (${formatCoords(lat, lng)}) 번개 발생`);
+          }
+        }
+      });
+
+      container.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        targetCamDist = Math.max(1.5, Math.min(4.2, targetCamDist + e.deltaY * 0.0014));
+      }, { passive: false });
+
+      // ============================================================
+      // 9. UI Rendering & Controls Wiring
+      // ============================================================
+      function updateMetricsHUD() {
+        const now = performance.now();
+        state.recentTimestamps = state.recentTimestamps.filter(t => now - t <= 60000);
+        document.getElementById('stat-rate').textContent = state.recentTimestamps.length.toLocaleString('ko-KR');
+        document.getElementById('stat-total').textContent = state.totalStrikes.toLocaleString('ko-KR');
+
+        const activeCells = (state.mode === 'live' && state.liveConnected)
+          ? Math.max(1, STATIONS.filter(s => s.isThunderstorm || (s.cape && s.cape >= 500) || (s.precip && s.precip > 0.5)).length)
+          : STATIONS.filter(s => s.baseWeight >= 0.55).length;
+        document.getElementById('stat-cells').textContent = `${activeCells}곳`;
+      }
+
+      function renderStrikeFeed() {
+        const listEl = document.getElementById('strike-list');
+        if (state.strikeFeed.length === 0) {
+          listEl.innerHTML = '<div class="text-center text-xs text-slate-500 py-8">번개 신호를 수신하는 중...</div>';
+          return;
+        }
+        listEl.innerHTML = state.strikeFeed.map(item => {
+          const badgeClass = item.manual
+            ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+            : item.sourceTag === '실시간 뇌우'
+              ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+              : 'bg-sky-500/15 text-sky-300 border-sky-400/30';
+          return `
+            <button type="button" data-lat="${item.lat}" data-lng="${item.lng}"
+              class="strike-item w-full text-left rounded-xl p-2 bg-slate-900/55 hover:bg-slate-800/80 border border-slate-700/40 hover:border-sky-400/50 transition flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-medium text-slate-100 truncate">${item.region}</div>
+                <div class="font-mono-num text-[10px] text-slate-400 mt-0.5">${formatCoords(item.lat, item.lng)}</div>
+              </div>
+              <div class="text-right shrink-0 flex flex-col items-end gap-1">
+                <span class="font-mono-num text-[10px] font-semibold text-sky-300">${item.kA} kA</span>
+                <span class="text-[9px] px-1.5 py-0.2 rounded-full border ${badgeClass}">${item.sourceTag}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function renderStationList() {
+        const listEl = document.getElementById('station-list');
+        const sorted = [...STATIONS].sort((a, b) => (b.liveWeight || 0) - (a.liveWeight || 0));
+        listEl.innerHTML = sorted.map(s => {
+          const capeText = s.cape !== null ? `CAPE ${s.cape} J/kg` : (s.nasaRate ? `연 ${s.nasaRate}/km²` : '기후 모델');
+          const dotColor = s.isThunderstorm ? 'bg-amber-400 shadow-[0_0_8px_#fbbf24]' : (s.cape >= 500 ? 'bg-violet-400' : 'bg-sky-400');
+          return `
+            <button type="button" data-lat="${s.lat}" data-lng="${s.lng}" data-station-id="${s.id}"
+              class="w-full text-left rounded-xl p-2.5 bg-slate-900/55 hover:bg-slate-800/80 border border-slate-700/40 hover:border-sky-400/50 transition flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-1.5 h-1.5 rounded-full ${dotColor} shrink-0"></span>
+                  <span class="text-xs font-medium text-slate-100 truncate">${s.name}</span>
+                </div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${s.country} · ${s.statusText}</div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="font-mono-num text-[10px] text-sky-300">${capeText}</div>
+                <div class="font-mono-num text-[9px] text-slate-500">${formatCoords(s.lat, s.lng)}</div>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      // Delegate clicks inside Strike Feed & Station List
+      document.getElementById('strike-list').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-lat]');
+        if (!btn) return;
+        const lat = parseFloat(btn.dataset.lat);
+        const lng = parseFloat(btn.dataset.lng);
+        focusOnLatLng(lat, lng, 1.95);
+      });
+
+      document.getElementById('station-list').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-lat]');
+        if (!btn) return;
+        const lat = parseFloat(btn.dataset.lat);
+        const lng = parseFloat(btn.dataset.lng);
+        const id = btn.dataset.stationId;
+        focusOnLatLng(lat, lng, 2.0, id);
+        const st = STATIONS.find(x => x.id === id);
+        if (st) {
+          spawnLightningAt(st.lat, st.lng, { regionName: `${st.name} (${st.country})`, isLiveThunderstorm: st.isThunderstorm });
+        }
+      });
+
+      // Region Quick Focus Pills
+      const regionPillsEl = document.getElementById('region-pills');
+      const quickItems = [
+        { id: 'global', label: '전세계', lat: 12, lng: 95, dist: 3.15 },
+        ...STATIONS.filter(s => s.quick).map(s => ({ id: s.id, label: s.name.split(' · ')[0], lat: s.lat, lng: s.lng, dist: 2.0 }))
+      ];
+
+      regionPillsEl.innerHTML = quickItems.map(item => `
+        <button type="button" data-region-id="${item.id}" data-lat="${item.lat}" data-lng="${item.lng}" data-dist="${item.dist}"
+          class="glass-pill ${item.id === 'global' ? 'active' : ''} px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap text-slate-300">
+          ${item.label}
+        </button>
+      `).join('');
+
+      function updateRegionPillsActive() {
+        regionPillsEl.querySelectorAll('button').forEach(btn => {
+          if (btn.dataset.regionId === state.activeRegionId) {
+            btn.classList.add('active');
+          } else {
+            btn.classList.remove('active');
+          }
+        });
+      }
+
+      regionPillsEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-region-id]');
+        if (!btn) return;
+        focusOnLatLng(
+          parseFloat(btn.dataset.lat),
+          parseFloat(btn.dataset.lng),
+          parseFloat(btn.dataset.dist),
+          btn.dataset.regionId
+        );
+      });
+
+      // Mode Buttons
+      const btnModeLive = document.getElementById('btn-mode-live');
+      const btnModeSim = document.getElementById('btn-mode-sim');
+      const feedModeBadge = document.getElementById('feed-mode-badge');
+
+      function setMode(mode) {
+        state.mode = mode;
+        if (mode === 'live') {
+          btnModeLive.className = 'px-2.5 py-1 rounded-lg text-[11px] font-medium transition bg-sky-500/25 text-sky-200 border border-sky-400/50';
+          btnModeSim.className = 'px-2.5 py-1 rounded-lg text-[11px] font-medium transition text-slate-400 hover:text-slate-200 border border-transparent';
+          feedModeBadge.textContent = 'LIVE';
+          feedModeBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30';
+          document.getElementById('status-label').textContent = state.liveConnected
+            ? 'Open-Meteo 실시간 연동 중'
+            : '오프라인 폴백 · NASA 다발지 모델';
+        } else {
+          btnModeSim.className = 'px-2.5 py-1 rounded-lg text-[11px] font-medium transition bg-violet-500/25 text-violet-200 border border-violet-400/50';
+          btnModeLive.className = 'px-2.5 py-1 rounded-lg text-[11px] font-medium transition text-slate-400 hover:text-slate-200 border border-transparent';
+          feedModeBadge.textContent = 'DEMO';
+          feedModeBadge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-400/30';
+          document.getElementById('status-label').textContent = '글로벌 폭풍 시뮬레이션 모드';
+        }
+        updateMetricsHUD();
+      }
+
+      btnModeLive.addEventListener('click', () => setMode('live'));
+      btnModeSim.addEventListener('click', () => setMode('sim'));
+
+      // Toolbar Buttons
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => {
+        state.isPlaying = !state.isPlaying;
+        btnPlay.innerHTML = `<i data-lucide="${state.isPlaying ? 'pause' : 'play'}" class="w-4 h-4"></i>`;
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+      });
+
+      const btnRotate = document.getElementById('btn-rotate');
+      btnRotate.addEventListener('click', () => {
+        state.autoRotate = !state.autoRotate;
+        btnRotate.classList.toggle('bg-sky-500/20', state.autoRotate);
+        btnRotate.classList.toggle('text-sky-300', state.autoRotate);
+        btnRotate.classList.toggle('text-slate-400', !state.autoRotate);
+      });
+
+      const btnTrails = document.getElementById('btn-trails');
+      btnTrails.addEventListener('click', () => {
+        state.showTrails = !state.showTrails;
+        trailsGroup.visible = state.showTrails;
+        btnTrails.classList.toggle('bg-violet-500/20', state.showTrails);
+        btnTrails.classList.toggle('text-violet-300', state.showTrails);
+        btnTrails.classList.toggle('text-slate-400', !state.showTrails);
+      });
+
+      const btnSound = document.getElementById('btn-sound');
+      btnSound.addEventListener('click', () => {
+        ensureAudioContext();
+        state.soundEnabled = !state.soundEnabled;
+        btnSound.classList.toggle('bg-amber-500/20', state.soundEnabled);
+        btnSound.classList.toggle('text-amber-300', state.soundEnabled);
+        btnSound.classList.toggle('text-slate-400', !state.soundEnabled);
+        btnSound.innerHTML = `<i data-lucide="${state.soundEnabled ? 'volume-2' : 'volume-x'}" class="w-4 h-4"></i>`;
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        if (state.soundEnabled) playLightningSound(0.9);
+      });
+
+      document.getElementById('btn-refresh').addEventListener('click', () => {
+        fetchLiveWeather();
+        showToast('전세계 기상 관측 데이터를 갱신했습니다');
+      });
+
+      const feedPanel = document.getElementById('feed-panel');
+      document.getElementById('btn-toggle-feed').addEventListener('click', () => {
+        if (feedPanel.classList.contains('hidden')) {
+          feedPanel.classList.remove('hidden');
+          feedPanel.classList.add('flex');
+        } else {
+          feedPanel.classList.add('hidden');
+          feedPanel.classList.remove('flex');
+          feedPanel.classList.remove('md:flex');
+        }
+      });
+
+      // Feed Tabs
+      const tabStrikes = document.getElementById('tab-strikes');
+      const tabStations = document.getElementById('tab-stations');
+      const strikeListEl = document.getElementById('strike-list');
+      const stationListEl = document.getElementById('station-list');
+
+      tabStrikes.addEventListener('click', () => {
+        state.activeTab = 'strikes';
+        strikeListEl.classList.remove('hidden');
+        stationListEl.classList.add('hidden');
+        tabStrikes.className = 'text-[11px] font-medium py-1 rounded-lg bg-slate-800/90 text-sky-200 border border-sky-500/30';
+        tabStations.className = 'text-[11px] font-medium py-1 rounded-lg text-slate-400 hover:text-slate-200 border border-transparent';
+      });
+
+      tabStations.addEventListener('click', () => {
+        state.activeTab = 'stations';
+        stationListEl.classList.remove('hidden');
+        strikeListEl.classList.add('hidden');
+        tabStations.className = 'text-[11px] font-medium py-1 rounded-lg bg-slate-800/90 text-sky-200 border border-sky-500/30';
+        tabStrikes.className = 'text-[11px] font-medium py-1 rounded-lg text-slate-400 hover:text-slate-200 border border-transparent';
+      });
+
+      // Intensity Slider
+      const intensitySlider = document.getElementById('intensity-slider');
+      const intensityVal = document.getElementById('intensity-val');
+      intensitySlider.addEventListener('input', () => {
+        state.intensity = parseFloat(intensitySlider.value);
+        intensityVal.textContent = `${state.intensity.toFixed(1)}x`;
+      });
+
+      // Zoom & Reset Buttons
+      document.getElementById('btn-zoom-in').addEventListener('click', () => {
+        targetCamDist = Math.max(1.5, targetCamDist - 0.35);
+      });
+      document.getElementById('btn-zoom-out').addEventListener('click', () => {
+        targetCamDist = Math.min(4.2, targetCamDist + 0.35);
+      });
+      document.getElementById('btn-reset-view').addEventListener('click', () => {
+        focusOnLatLng(12, 95, 3.15, 'global');
+      });
+
+      // ============================================================
+      // 10. Clocks & Resize Handler
+      // ============================================================
+      function updateClocks() {
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        document.getElementById('utc-clock').textContent = `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())} UTC`;
+        const kst = new Date(now.getTime() + 9 * 3600000);
+        document.getElementById('kst-clock').textContent = `${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())} KST`;
+      }
+      updateClocks();
+      setInterval(updateClocks, 1000);
+      setInterval(updateSolarPosition, 60000);
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ============================================================
+      // 11. Main Animation Loop
+      // ============================================================
+      let lastFrameTime = performance.now();
+      let strikeAccumulator = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+
+        // Smooth camera interpolation
+        camDist += (targetCamDist - camDist) * 0.1;
+
+        if (isFocusing) {
+          camLat += (targetCamLat - camLat) * 0.08;
+          camLng += (targetCamLng - camLng) * 0.08;
+          if (Math.abs(targetCamLat - camLat) < 0.15 && Math.abs(targetCamLng - camLng) < 0.15) {
+            isFocusing = false;
+          }
+        } else if (!isDragging) {
+          camLng += velLng;
+          camLat = Math.max(-78, Math.min(78, camLat + velLat));
+          velLng *= 0.92;
+          velLat *= 0.92;
+          if (state.autoRotate) {
+            camLng += dt * 4.2;
+          }
+        }
+
+        const camPos = latLngToVec3(camLat, camLng, camDist);
+        camera.position.copy(camPos);
+        camera.lookAt(0, 0, 0);
+
+        // Spawn lightning strikes at realistic stochastic intervals
+        if (state.isPlaying) {
+          const strikesPerSec = (state.mode === 'sim' ? 2.4 : 1.7) * state.intensity;
+          strikeAccumulator += dt * strikesPerSec;
+          while (strikeAccumulator >= 1.0) {
+            strikeAccumulator -= 1.0;
+            if (Math.random() < 0.85) {
+              triggerWeightedStrike();
+            }
+          }
+        }
+
+        // Update Active 3D Lightning Effects
+        for (let i = activeEffects.length - 1; i >= 0; i--) {
+          const fx = activeEffects[i];
+          const age = now - fx.createdAt;
+
+          // Bolt & flash flicker envelope (double return-stroke)
+          if (age < fx.boltDuration) {
+            const p = age / fx.boltDuration;
+            const flicker = p < 0.18 ? 1.0 : (p < 0.34 ? 0.25 : (p < 0.56 ? 0.92 : Math.max(0, 1 - (p - 0.56) / 0.44)));
+            fx.coreLine.material.opacity = flicker;
+            fx.glowLine.material.opacity = flicker * 0.65;
+            fx.forkLine.material.opacity = flicker * 0.85;
+            fx.flashSprite.material.opacity = flicker;
+            const s = fx.flashBaseScale * (0.7 + 0.55 * flicker);
+            fx.flashSprite.scale.set(s, s, 1);
+          } else {
+            fx.coreLine.visible = false;
+            fx.glowLine.visible = false;
+            fx.forkLine.visible = false;
+            fx.flashSprite.visible = false;
+          }
+
+          // Shockwave ring expansion
+          if (age < fx.ringDuration) {
+            const rp = age / fx.ringDuration;
+            const eased = 1 - Math.pow(1 - rp, 3);
+            const scale = 1.0 + eased * (4.2 * fx.strength);
+            fx.ringMesh.scale.set(scale, scale, 1);
+            fx.ringMesh.material.opacity = (1 - rp) * 0.85;
+          } else {
+            lightningGroup.remove(fx.coreLine);
+            lightningGroup.remove(fx.glowLine);
+            lightningGroup.remove(fx.forkLine);
+            lightningGroup.remove(fx.flashSprite);
+            lightningGroup.remove(fx.ringMesh);
+            fx.coreLine.geometry.dispose();
+            fx.coreLine.material.dispose();
+            fx.glowLine.geometry.dispose();
+            fx.glowLine.material.dispose();
+            fx.forkLine.geometry.dispose();
+            fx.forkLine.material.dispose();
+            fx.flashSprite.material.dispose();
+            fx.ringMesh.geometry.dispose();
+            fx.ringMesh.material.dispose();
+            activeEffects.splice(i, 1);
+          }
+        }
+
+        // Update Persistent Strike Trails
+        for (let i = activeTrails.length - 1; i >= 0; i--) {
+          const tr = activeTrails[i];
+          const age = now - tr.createdAt;
+          if (age >= tr.ttl) {
+            trailsGroup.remove(tr.sprite);
+            tr.sprite.material.dispose();
+            activeTrails.splice(i, 1);
+          } else {
+            const p = age / tr.ttl;
+            tr.sprite.material.opacity = 0.78 * (1 - p);
+          }
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      // ============================================================
+      // 12. Boot Sequence
+      // ============================================================
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+      renderStationList();
+      fetchLiveWeather();
+      setInterval(fetchLiveWeather, 300000); // Refresh every 5 min
+
+      // Seed initial visible bursts immediately on load so globe is alive on Frame 1
+      setTimeout(() => {
+        spawnLightningAt(-6.2115, 106.8452, { regionName: '자카르타 (인도네시아)', kA: 72 });
+        spawnLightningAt(-12.4611, 130.8419, { regionName: '다윈 (호주)', kA: 64 });
+        spawnLightningAt(9.72, -71.53, { regionName: '마라카이보 호수 (베네수엘라)', kA: 94 });
+      }, 250);
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
